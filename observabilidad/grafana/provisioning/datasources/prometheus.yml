@@ -1,0 +1,15 @@
+# Fuente de datos de Grafana, cargada automáticamente al arrancar (provisioning).
+# Así no hay que configurarla a mano en la interfaz y queda versionada.
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    uid: prometheus-andys          # uid fijo: los dashboards lo referencian por este valor
+    type: prometheus
+    access: proxy                  # el servidor de Grafana consulta a Prometheus (no el navegador)
+    url: http://localhost:9090     # network_mode: host -> localhost es la instancia
+    isDefault: true
+    editable: false                # evita cambios manuales que no queden en el repositorio
+    jsonData:
+      timeInterval: 15s            # igual al scrape_interval: define el $__rate_interval mínimo
+      httpMethod: POST

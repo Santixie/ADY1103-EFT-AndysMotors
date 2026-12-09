@@ -1,0 +1,13 @@
+# Le indica a Grafana que cargue como dashboards los JSON de la carpeta montada.
+apiVersion: 1
+
+providers:
+  - name: andys-motors
+    folder: Andys Motors           # carpeta donde aparecen en Grafana
+    type: file
+    disableDeletion: true          # no se pueden borrar desde la interfaz
+    allowUiUpdates: true           # se pueden ajustar en la interfaz para probar,
+                                   # pero lo versionado es el JSON del repositorio
+    updateIntervalSeconds: 30      # relee los archivos cada 30 s
+    options:
+      path: /var/lib/grafana/dashboards

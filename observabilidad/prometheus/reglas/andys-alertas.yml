@@ -1,0 +1,207 @@
+# =============================================================================
+# andys-alertas.yml  ·  Reglas de ALERTA (umbrales derivados de SLO / SLA)
+# =============================================================================
+# Criterio general de los umbrales (README, sección 4.3):
+#   - "warning"  = se cruzó el SLO (objetivo interno). Aún se cumple con el
+#                  cliente, pero se está gastando el presupuesto de error.
+#   - "critical" = se cruzó el SLA (compromiso con el cliente) o el negocio
+#                  dejó de concretarse. Requiere acción inmediata.
+#   - `for:` exige que la condición se mantenga un tiempo antes de disparar,
+#     para no alertar por un pico aislado. Es corto (1 a 2 min) porque el
+#     post-mortem demostró que el costo de detectar tarde es mucho mayor que
+#     el de una falsa alarma ocasional.
+#
+# Cada alerta lleva:
+#   capa         : infraestructura | negocio  (a qué dashboard mirar)
+#   escenario    : qué falla del post-mortem detecta
+#   slo          : el nivel de servicio que la justifica
+#
+# Estas alertas se ven en Prometheus (Alerts) y en el panel "Línea de tiempo
+# de detección" de Grafana. La notificación a soporte por correo la hace la
+# alarma de CloudWatch + SNS (acción AC-5), sobre la métrica personalizada.
+# =============================================================================
+
+groups:
+
+  # ---------------------------------------------------------------------------
+  # Alertas de NEGOCIO: detectan las fallas "silenciosas" del incidente,
+  # las que la infraestructura no ve (todo responde 2xx y rápido).
+  # ---------------------------------------------------------------------------
+  - name: andys-alertas-negocio
+    rules:
+
+      # agenda_silenciosa (10:12). Agenda responde 201 pero no guarda.
+      # SLA éxito de negocio >= 98 %. Se exige un mínimo de 3 solicitudes en
+      # 5 min para no alertar con tráfico casi nulo (1 falla de 1 = 0 %).
+      - alert: AgendaNoPersisteAgendamientos
+        expr: andys:agenda_exito:ratio5m < 0.98 and andys:agenda_solicitados:increase5m >= 3
+        for: 1m
+        labels:
+          severity: critical
+          capa: negocio
+          escenario: agenda_silenciosa
+          slo: "Éxito de negocio Agenda >= 99 % (SLA 98 %)"
+        annotations:
+          summary: "Agenda confirma visitas que NO guarda ({{ $value | humanizePercentage }} de éxito)"
+          description: >-
+            Los clientes reciben confirmación pero el agendamiento no existe en la base de
+            datos. Revisar el último despliegue de Agenda y hacer rollback.
+
+      # crm_huerfano (12:10). Oportunidades creadas sin cliente asociado.
+      - alert: CRMOportunidadesSinCliente
+        expr: andys:crm_vinculacion:ratio5m < 0.98
+        for: 1m
+        labels:
+          severity: critical
+          capa: negocio
+          escenario: crm_huerfano
+          slo: "Vinculación CRM >= 99 % (SLA 98 %)"
+        annotations:
+          summary: "El CRM crea oportunidades sin cliente ({{ $value | humanizePercentage }} vinculadas)"
+          description: >-
+            Los vendedores no verán a estos clientes. Revisar el proceso de vinculación
+            cliente-oportunidad del CRM.
+
+      # gateway_rechazos (12:30). Lo normal es 4 % de rechazo. Se alerta
+      # sobre el 15 %: casi 4 veces lo normal. Con el volumen bajo del
+      # laboratorio, un umbral más cercano al 4 % se dispararía por azar.
+      - alert: PagosRechazosAnomalos
+        expr: andys:pagos_rechazo:ratio5m > 0.15 and andys:pagos:increase5m >= 5
+        for: 2m
+        labels:
+          severity: critical
+          capa: negocio
+          escenario: gateway_rechazos
+          slo: "Rechazo normal de pagos 4 % (post-mortem 4.2)"
+        annotations:
+          summary: "El proveedor rechaza {{ $value | humanizePercentage }} de los pagos (normal 4 %)"
+          description: >-
+            Escalar con el proveedor externo de pagos (regla antifraude). Cada reserva no
+            pagada vale CLP 1.132.200 de margen esperado.
+
+  # ---------------------------------------------------------------------------
+  # Alertas TÉCNICAS: degradación de latencia, disponibilidad y dependencias.
+  # ---------------------------------------------------------------------------
+  - name: andys-alertas-tecnicas
+    rules:
+
+      # gateway_lento (11:40). El proveedor pasa de ~250 ms a 3-8 s.
+      # Se mide desde Pagos, así que no depende de que el proveedor exponga nada.
+      - alert: ProveedorPagosLento
+        expr: andys:proveedor_pagos_latencia_p95:segundos5m > 2
+        for: 1m
+        labels:
+          severity: critical
+          capa: infraestructura
+          escenario: gateway_lento
+          slo: "Latencia p95 <= 2 s (SLA 3 s)"
+        annotations:
+          summary: "El proveedor externo de pagos responde en {{ $value | humanize }} s (p95)"
+          description: >-
+            Pagos hereda esta latencia y las cajas lo perciben como "pagos lentos".
+            Abrir incidente con el proveedor (no tratar como P3).
+
+      # db_lenta (11:05) y cualquier degradación transversal. Alerta TEMPRANA
+      # al 50 % del SLO de latencia (1 s): da margen para actuar antes de
+      # incumplir el SLO de 2 s. Una plataforma sana responde en < 100 ms.
+      - alert: LatenciaDegradada
+        expr: andys:latencia_p95:segundos5m{servicio!="gateway"} > 1
+        for: 2m
+        labels:
+          severity: warning
+          capa: infraestructura
+          escenario: db_lenta
+          slo: "Alerta temprana al 50 % del SLO de latencia (2 s)"
+        annotations:
+          summary: "{{ $labels.servicio }}: p95 de {{ $value | humanize }} s (alerta temprana)"
+          description: >-
+            Si varias plataformas que usan la base de datos se degradan a la vez, revisar
+            consultas pesadas en la BD primaria (p. ej. reportes analíticos).
+
+      # Correlación de causa común (consulta PromQL 4): tres o más de las
+      # plataformas que usan la base de datos se degradan AL MISMO TIEMPO.
+      # Una aplicación lenta afecta a una; la BD compartida afecta a todas.
+      # 0,5 s es 5 a 100 veces su latencia normal (stock y crm ~5 ms).
+      - alert: BaseDeDatosDegradada
+        expr: count(andys:latencia_p95:segundos5m{servicio=~"stock|agenda|crm|pagos"} > 0.5) >= 3
+        for: 1m
+        labels:
+          severity: critical
+          capa: infraestructura
+          escenario: db_lenta
+          slo: "Latencia p95 <= 2 s (causa común: base de datos)"
+        annotations:
+          summary: "{{ $value }} plataformas que usan la base de datos están lentas a la vez"
+          description: >-
+            La causa probable es la base de datos compartida, no una aplicación. Revisar
+            consultas pesadas en la BD primaria (p. ej. reportes analíticos sin índice).
+
+      # Incumplimiento del SLO de latencia (2 s) por plataforma.
+      - alert: LatenciaSobreSLO
+        expr: andys:latencia_p95:segundos5m{servicio!="gateway"} > 2
+        for: 2m
+        labels:
+          severity: critical
+          capa: infraestructura
+          escenario: gateway_lento
+          slo: "Latencia p95 <= 2 s (SLA 3 s)"
+        annotations:
+          summary: "{{ $labels.servicio }}: p95 de {{ $value | humanize }} s, sobre el SLO de 2 s"
+
+      # Disponibilidad: alerta por TASA DE CONSUMO del presupuesto de error.
+      # SLO 99,5 % => presupuesto de error = 0,5 % de las peticiones del mes.
+      # Alertar apenas la disponibilidad de 5 min baja de 99,5 % genera ruido:
+      # en la línea base, Pagos ya ronda 99 % por el ~1 % de errores propios
+      # del proveedor externo (hallazgo, ver README 4.3). Por eso se alerta
+      # cuando el presupuesto se consume 6 veces más rápido de lo sostenible
+      # (errores > 3 %): a ese ritmo, el presupuesto del mes se agota en 5 días.
+      - alert: DisponibilidadConsumePresupuesto
+        expr: andys:disponibilidad:ratio5m < 0.97 and andys:http_peticiones:rate5m > 0.05
+        for: 2m
+        labels:
+          severity: critical
+          capa: infraestructura
+          escenario: caida
+          slo: "Disponibilidad >= 99,5 % (presupuesto de error 0,5 %, consumo 6x)"
+        annotations:
+          summary: "{{ $labels.servicio }}: disponibilidad {{ $value | humanizePercentage }}, consumo acelerado del presupuesto de error"
+
+      # Una plataforma dejó de responder al scrape: el proceso o el contenedor cayó.
+      - alert: PlataformaSinRespuesta
+        expr: up{job="andys-plataformas"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          capa: infraestructura
+          escenario: caida
+          slo: "Disponibilidad >= 99,5 %"
+        annotations:
+          summary: "{{ $labels.plataforma }} no responde a Prometheus"
+
+  # ---------------------------------------------------------------------------
+  # Alertas de la INSTANCIA EC2 (node_exporter). Son las únicas que existían el
+  # día del incidente (CPU > 80 %) y no se dispararon: se conservan, pero ya no
+  # son la única defensa.
+  # ---------------------------------------------------------------------------
+  - name: andys-alertas-instancia
+    rules:
+      - alert: InstanciaCPUAlta
+        expr: 100 * (1 - avg(rate(node_cpu_seconds_total{mode="idle"}[5m]))) > 80
+        for: 5m
+        labels: { severity: warning, capa: infraestructura, escenario: capacidad, slo: "Capacidad" }
+        annotations:
+          summary: "CPU de la instancia en {{ $value | humanize }} %"
+
+      - alert: InstanciaMemoriaBaja
+        expr: 100 * node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 15
+        for: 5m
+        labels: { severity: warning, capa: infraestructura, escenario: capacidad, slo: "Capacidad" }
+        annotations:
+          summary: "Memoria disponible en {{ $value | humanize }} %"
+
+      - alert: InstanciaDiscoLleno
+        expr: 100 * (1 - node_filesystem_avail_bytes{mountpoint="/", fstype!="rootfs"} / node_filesystem_size_bytes{mountpoint="/", fstype!="rootfs"}) > 85
+        for: 5m
+        labels: { severity: warning, capa: infraestructura, escenario: capacidad, slo: "Capacidad" }
+        annotations:
+          summary: "Disco raíz al {{ $value | humanize }} %"

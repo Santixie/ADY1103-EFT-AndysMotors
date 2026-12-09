@@ -1,0 +1,184 @@
+# =============================================================================
+# andys-registro.yml  ·  Reglas de REGISTRO (recording rules)
+# =============================================================================
+# Una regla de registro calcula una consulta PromQL cada `evaluation_interval`
+# (15 s) y guarda el resultado como una serie nueva. Se usan para:
+#   1. Optimizar: los dashboards y las alertas leen una serie ya calculada en
+#      vez de recalcular histogramas y divisiones en cada refresco.
+#   2. Tener UNA sola definición de cada SLI y de cada pérdida: el dashboard,
+#      la alerta y el informe usan exactamente la misma fórmula.
+#
+# Convención de nombres de Prometheus:  nivel:métrica:operación
+#   andys:agenda_exito:ratio5m  ->  nivel "andys", métrica "agenda_exito",
+#                                   operación "proporción en ventana de 5 min"
+#
+# Ventana de 5 minutos: suficiente para tener varias muestras aun con poco
+# tráfico (el simulador genera pocas peticiones por segundo) y a la vez corta
+# para que una falla total (p. ej. Agenda al 0%) cruce el umbral en menos de
+# un minuto.
+# =============================================================================
+
+groups:
+
+  # ---------------------------------------------------------------------------
+  # SLI técnicos (dashboard de Infraestructura)
+  # Se excluye la ruta /health: la consultan HAProxy y Docker cada pocos
+  # segundos y no representa a un cliente real. Incluirla "inflaría" la
+  # disponibilidad, que es justamente el autoengaño del post-mortem.
+  # ---------------------------------------------------------------------------
+  - name: andys-sli-tecnicos
+    rules:
+      # Peticiones por segundo de clientes reales, por plataforma (la R de RED)
+      - record: andys:http_peticiones:rate5m
+        expr: sum by (servicio) (rate(http_requests_total{route!="/health"}[5m]))
+
+      # Respuestas 5xx por segundo, por plataforma (la E de RED).
+      # Una plataforma que nunca ha devuelto un 5xx no tiene esa serie; el
+      # `or (... * 0)` la completa con 0 para que su disponibilidad dé 100 %
+      # en vez de quedar vacía. Las reglas de un grupo se evalúan en orden,
+      # así que andys:http_peticiones:rate5m ya está calculada aquí.
+      - record: andys:http_errores_5xx:rate5m
+        expr: |
+          sum by (servicio) (rate(http_requests_total{route!="/health", status_code=~"5.."}[5m]))
+          or (andys:http_peticiones:rate5m * 0)
+
+      # SLI de disponibilidad = respuestas no-5xx / respuestas totales.
+      # SLO >= 99,5 %   SLA >= 99,0 %   (post-mortem, sección 2.3)
+      - record: andys:disponibilidad:ratio5m
+        expr: 1 - (andys:http_errores_5xx:rate5m / andys:http_peticiones:rate5m)
+
+      # SLI de latencia = p95 del tiempo de respuesta, por plataforma (la D de RED).
+      # SLO <= 2 s   SLA <= 3 s
+      # Se agrega por (servicio, le) ANTES de histogram_quantile: así el
+      # percentil se calcula sobre todas las rutas de la plataforma juntas.
+      - record: andys:latencia_p95:segundos5m
+        expr: |
+          histogram_quantile(0.95,
+            sum by (servicio, le) (rate(http_request_duration_seconds_bucket{route!="/health"}[5m]))
+          )
+
+      # p95 de lo que tarda el PROVEEDOR EXTERNO de pagos, medido desde Pagos.
+      # Es la "medición propia" que el post-mortem echó de menos (factor
+      # contribuyente: dependencia de un proveedor sin medir su latencia).
+      - record: andys:proveedor_pagos_latencia_p95:segundos5m
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le) (rate(dependencia_request_duration_seconds_bucket{destino="gateway-externo"}[5m]))
+          )
+
+  # ---------------------------------------------------------------------------
+  # SLI de negocio (dashboard de Negocio)
+  # ---------------------------------------------------------------------------
+  - name: andys-sli-negocio
+    rules:
+      # Volumen de agendamientos solicitados en 5 min (sirve de "mínimo de
+      # tráfico" para no alertar con 1 o 2 peticiones de madrugada)
+      - record: andys:agenda_solicitados:increase5m
+        expr: sum(increase(agendamientos_solicitados_total[5m]))
+
+      # SLI de éxito de negocio = agendamientos confirmados en BD / solicitados
+      # SLO >= 99 %   SLA >= 98 %   (post-mortem, sección 2.3)
+      # Es la métrica que habría detectado el incidente a las 10:13.
+      - record: andys:agenda_exito:ratio5m
+        expr: |
+          sum(increase(agendamientos_confirmados_total[5m]))
+          /
+          sum(increase(agendamientos_solicitados_total[5m]))
+
+      # Mismo SLI pero por sucursal (para ubicar dónde llegarán clientes sin reserva)
+      - record: andys:agenda_exito_sucursal:ratio5m
+        expr: |
+          sum by (sucursal) (increase(agendamientos_confirmados_total[5m]))
+          /
+          sum by (sucursal) (increase(agendamientos_solicitados_total[5m]))
+
+      # Oportunidades del CRM correctamente asociadas a un cliente / creadas.
+      # No tiene SLO oficial: se le aplica el mismo objetivo del SLI de éxito de
+      # negocio (99 % / 98 %), porque mide lo mismo: que la operación del
+      # cliente quede registrada de verdad.
+      - record: andys:crm_vinculacion:ratio5m
+        expr: |
+          sum(increase(oportunidades_vinculadas_total[5m]))
+          /
+          sum(increase(oportunidades_creadas_total[5m]))
+
+      - record: andys:pagos:increase5m
+        expr: sum(increase(pagos_total[5m]))
+
+      # Proporción de pagos RECHAZADOS por el proveedor (lo normal es 4 %)
+      - record: andys:pagos_rechazo:ratio5m
+        expr: |
+          sum(increase(pagos_total{resultado="rechazado"}[5m]))
+          /
+          sum(increase(pagos_total[5m]))
+
+      # Proporción de pagos FALLIDOS (rechazados + error), base de la pérdida
+      - record: andys:pagos_fallidos:ratio5m
+        expr: |
+          sum(increase(pagos_total{resultado=~"rechazado|error"}[5m]))
+          /
+          sum(increase(pagos_total[5m]))
+
+  # ---------------------------------------------------------------------------
+  # Pérdidas en pesos (dashboard de Costos y Pérdidas)
+  # Parámetros de la sección 4.2 del post-mortem (Gerencia Comercial):
+  #   margen bruto por venta          CLP 1.332.000
+  #   1 agendamiento no guardado      1.332.000 x 0,21 = CLP   279.720
+  #   1 oportunidad sin cliente       1.332.000 x 0,14 = CLP   186.480
+  #   1 reserva que no se pudo pagar  1.332.000 x 0,85 = CLP 1.132.200
+  #   tasa normal de rechazo de pagos 4 %   ·  abandono tras un pago fallido 22 %
+  #
+  # Son "pérdidas esperadas" (valor en riesgo): margen x probabilidad de venta.
+  # La pérdida definitiva depende después del recontacto (sección 4.3).
+  # ---------------------------------------------------------------------------
+  - name: andys-perdidas-clp
+    rules:
+      # Ritmo de pérdida en CLP por MINUTO, por causa. Se calcula sobre la tasa
+      # de 5 min (rate) multiplicada por 60.
+      - record: andys:perdida_clp:por_minuto
+        labels: { causa: "Agenda: agendamientos no guardados" }
+        expr: |
+          clamp_min(
+            sum(rate(agendamientos_solicitados_total[5m]))
+            - sum(rate(agendamientos_confirmados_total[5m])), 0
+          ) * 60 * 279720
+
+      - record: andys:perdida_clp:por_minuto
+        labels: { causa: "CRM: oportunidades sin cliente" }
+        expr: |
+          clamp_min(
+            sum(rate(oportunidades_creadas_total[5m]))
+            - sum(rate(oportunidades_vinculadas_total[5m])), 0
+          ) * 60 * 186480
+
+      # Pagos: solo cuentan los fallidos POR SOBRE el 4 % normal, y de esos
+      # solo el 22 % se convierte en una venta perdida (abandono).
+      - record: andys:perdida_clp:por_minuto
+        labels: { causa: "Pagos: reservas no pagadas" }
+        expr: |
+          clamp_min(
+            sum(rate(pagos_total{resultado=~"rechazado|error"}[5m]))
+            - 0.04 * sum(rate(pagos_total[5m])), 0
+          ) * 60 * 0.22 * 1132200
+
+      # Pérdida ACUMULADA en CLP desde que arrancaron las plataformas.
+      # Usa la diferencia entre contadores (solicitados - confirmados): en
+      # operación normal es 0 y durante una falla crece sin parar. Por eso,
+      # antes de la simulación oficial se reinician las plataformas, para que
+      # el contador parta de cero (ver guía de ejecución).
+      - record: andys:perdida_acumulada_clp:total
+        labels: { causa: "Agenda: agendamientos no guardados" }
+        expr: |
+          clamp_min(sum(agendamientos_solicitados_total) - sum(agendamientos_confirmados_total), 0) * 279720
+
+      - record: andys:perdida_acumulada_clp:total
+        labels: { causa: "CRM: oportunidades sin cliente" }
+        expr: |
+          clamp_min(sum(oportunidades_creadas_total) - sum(oportunidades_vinculadas_total), 0) * 186480
+
+      - record: andys:perdida_acumulada_clp:total
+        labels: { causa: "Pagos: reservas no pagadas" }
+        expr: |
+          clamp_min(
+            sum(pagos_total{resultado=~"rechazado|error"}) - 0.04 * sum(pagos_total), 0
+          ) * 0.22 * 1132200

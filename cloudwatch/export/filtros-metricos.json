@@ -1,0 +1,132 @@
+{
+    "metricFilters": [
+        {
+            "filterName": "AgendamientosDescartados",
+            "filterPattern": "{ $.mensaje = \"agendamiento descartado sin persistir\" }",
+            "metricTransformations": [
+                {
+                    "metricName": "AgendamientosDescartados",
+                    "metricNamespace": "AndysMotors/Negocio",
+                    "metricValue": "1",
+                    "defaultValue": 0.0,
+                    "unit": "Count"
+                }
+            ],
+            "creationTime": 1796762199568,
+            "logGroupName": "/andysmotors/plataformas",
+            "applyOnTransformedLogs": false
+        },
+        {
+            "filterName": "AgendamientosSolicitados",
+            "filterPattern": "{ $.servicio = \"agenda\" && $.mensaje = \"peticion atendida\" && $.metodo = \"POST\" && $.ruta = \"/api/agendamientos\" && $.status != 400 }",
+            "metricTransformations": [
+                {
+                    "metricName": "AgendamientosSolicitados",
+                    "metricNamespace": "AndysMotors/Negocio",
+                    "metricValue": "1",
+                    "defaultValue": 0.0,
+                    "unit": "Count"
+                }
+            ],
+            "creationTime": 1796762053465,
+            "logGroupName": "/andysmotors/plataformas",
+            "applyOnTransformedLogs": false
+        },
+        {
+            "filterName": "ErroresDependencias",
+            "filterPattern": "{ $.mensaje = \"timeout llamando a una dependencia\" || $.mensaje = \"error de red llamando a una dependencia\" }",
+            "metricTransformations": [
+                {
+                    "metricName": "ErroresDependencias",
+                    "metricNamespace": "AndysMotors/Tecnico",
+                    "metricValue": "1",
+                    "defaultValue": 0.0,
+                    "unit": "Count"
+                }
+            ],
+            "creationTime": 1796763166175,
+            "logGroupName": "/andysmotors/plataformas",
+            "applyOnTransformedLogs": false
+        },
+        {
+            "filterName": "OportunidadesSinCliente",
+            "filterPattern": "{ $.mensaje = \"oportunidad creada sin cliente asociado\" }",
+            "metricTransformations": [
+                {
+                    "metricName": "OportunidadesSinCliente",
+                    "metricNamespace": "AndysMotors/Negocio",
+                    "metricValue": "1",
+                    "defaultValue": 0.0,
+                    "unit": "Count"
+                }
+            ],
+            "creationTime": 1796762245928,
+            "logGroupName": "/andysmotors/plataformas",
+            "applyOnTransformedLogs": false
+        },
+        {
+            "filterName": "PagosProcesados",
+            "filterPattern": "{ $.servicio = \"pagos\" && $.mensaje = \"peticion atendida\" && $.ruta = \"/api/pagos\" }",
+            "metricTransformations": [
+                {
+                    "metricName": "PagosProcesados",
+                    "metricNamespace": "AndysMotors/Negocio",
+                    "metricValue": "1",
+                    "defaultValue": 0.0,
+                    "unit": "Count"
+                }
+            ],
+            "creationTime": 1796762417259,
+            "logGroupName": "/andysmotors/plataformas",
+            "applyOnTransformedLogs": false
+        },
+        {
+            "filterName": "PagosRechazados",
+            "filterPattern": "{ $.servicio = \"pagos\" && $.mensaje = \"peticion atendida\" && $.ruta = \"/api/pagos\" && $.status = 402 }",
+            "metricTransformations": [
+                {
+                    "metricName": "PagosRechazados",
+                    "metricNamespace": "AndysMotors/Negocio",
+                    "metricValue": "1",
+                    "defaultValue": 0.0,
+                    "unit": "Count"
+                }
+            ],
+            "creationTime": 1796762977181,
+            "logGroupName": "/andysmotors/plataformas",
+            "applyOnTransformedLogs": false
+        },
+        {
+            "filterName": "PeticionesLentas",
+            "filterPattern": "{ $.mensaje = \"peticion atendida\" && $.duracion_ms > 1000 && $.servicio != \"gateway\" }",
+            "metricTransformations": [
+                {
+                    "metricName": "PeticionesLentas",
+                    "metricNamespace": "AndysMotors/Tecnico",
+                    "metricValue": "1",
+                    "defaultValue": 0.0,
+                    "unit": "Count"
+                }
+            ],
+            "creationTime": 1796763025863,
+            "logGroupName": "/andysmotors/plataformas",
+            "applyOnTransformedLogs": false
+        },
+        {
+            "filterName": "agendamientos-descartados",
+            "filterPattern": "{ $.mensaje = \"agendamiento descartado sin persistir\" }",
+            "metricTransformations": [
+                {
+                    "metricName": "AgendamientosDescartados",
+                    "metricNamespace": "AndysMotors",
+                    "metricValue": "1",
+                    "defaultValue": 0.0,
+                    "unit": "Count"
+                }
+            ],
+            "creationTime": 1793775401265,
+            "logGroupName": "/andysmotors/plataformas",
+            "applyOnTransformedLogs": false
+        }
+    ]
+}

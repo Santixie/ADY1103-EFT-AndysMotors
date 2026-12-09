@@ -1,0 +1,97 @@
+# =============================================================================
+# Stack de observabilidad de Andys Motors (acciones AC-1, AC-2 y AC-3)
+# Prometheus + node_exporter + Grafana, en la MISMA instancia EC2 del caso.
+# =============================================================================
+# Uso (desde esta carpeta, en la instancia):
+#   cp .env.example .env        # y cambiar la contraseña de Grafana
+#   docker compose up -d
+#   docker compose ps
+#
+# Por qué un proyecto de Compose APARTE del entorno del caso (demo/):
+#   - El observador no comparte ciclo de vida con lo observado: un
+#     `docker compose --profile todo down` del caso no apaga el monitoreo.
+#   - Se puede actualizar o reiniciar el monitoreo sin tocar las plataformas.
+#
+# Por qué `network_mode: host` en los tres servicios:
+#   - Prometheus alcanza las plataformas en localhost:8081..8086 y HAProxy en
+#     localhost:8404, exactamente las direcciones del Manual 1 del caso. No hay
+#     que unirlo a la red Docker `demo_andys` ni depender de nombres internos.
+#   - node_exporter necesita ver la red y los procesos REALES de la instancia,
+#     no los de un contenedor aislado.
+#   - Grafana llega a Prometheus en localhost:9090.
+#   Contrapartida: los puertos 3000, 9090 y 9100 quedan en la interfaz de la
+#   instancia. Se controla con el grupo de seguridad: 3000 y 9090 solo para
+#   "Mi IP", y 9100 NO se abre (solo lo lee Prometheus desde la misma máquina).
+#
+# Límites de memoria (mem_limit): la instancia t3.medium tiene 4 GB y la
+# comparten 8 contenedores del caso. Los límites garantizan que el monitoreo
+# nunca deje sin memoria a las plataformas que observa.
+# =============================================================================
+
+services:
+
+  prometheus:
+    image: prom/prometheus:v3.5.0          # versión fija: despliegue reproducible
+    container_name: andys-prometheus
+    restart: unless-stopped                # vuelve solo al reencender el lab
+    network_mode: host
+    mem_limit: 700m
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      # Rotación de datos (IL 2.1): se borra lo que tenga más de 15 días o
+      # cuando la base supere 2 GB, lo que ocurra primero. 15 días cubren dos
+      # fines de semana de campaña para comparar; más historia se lleva a
+      # almacenamiento barato, no al disco de la instancia.
+      - --storage.tsdb.retention.time=15d
+      - --storage.tsdb.retention.size=2GB
+      # Permite recargar la configuración sin reiniciar:
+      #   curl -X POST http://localhost:9090/-/reload
+      - --web.enable-lifecycle
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/reglas:/etc/prometheus/reglas:ro
+      - prometheus-datos:/prometheus       # volumen con nombre: sobrevive a `down`
+
+  node-exporter:
+    image: prom/node-exporter:v1.9.1
+    container_name: andys-node-exporter
+    restart: unless-stopped
+    network_mode: host                     # ve las interfaces reales de la EC2
+    pid: host                              # ve los procesos reales de la EC2
+    mem_limit: 64m
+    command:
+      - --path.rootfs=/host                # lee /proc, /sys y discos del host
+      # No se recolectan sistemas de archivos virtuales de Docker: no son
+      # discos reales y solo agregan series.
+      - --collector.filesystem.mount-points-exclude=^/(dev|proc|run|sys|var/lib/docker/.+)($|/)
+    volumes:
+      - /:/host:ro,rslave                  # solo lectura
+
+  grafana:
+    image: grafana/grafana:11.6.0
+    container_name: andys-grafana
+    restart: unless-stopped
+    network_mode: host                     # escucha en :3000
+    mem_limit: 400m
+    depends_on: [prometheus]
+    environment:
+      # La contraseña NO va en el repositorio: se lee del archivo .env local.
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Define GRAFANA_ADMIN_PASSWORD en .env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_USERS_DEFAULT_LANGUAGE: es-ES     # interfaz en español
+      GF_DATE_FORMATS_DEFAULT_TIMEZONE: America/Santiago
+      # Al entrar, la gerencia ve primero el dashboard de Negocio.
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/02-negocio.json
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+    volumes:
+      # Provisioning: la fuente de datos y los tres dashboards se cargan solos
+      # al arrancar, desde archivos versionados en este repositorio.
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-datos:/var/lib/grafana
+
+volumes:
+  prometheus-datos:
+  grafana-datos:

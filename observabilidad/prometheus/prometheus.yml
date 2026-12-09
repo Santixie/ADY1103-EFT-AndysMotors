@@ -1,0 +1,126 @@
+# =============================================================================
+# prometheus.yml  ·  Andys Motors  ·  EFT ADY1103 (plan de mejora INC-2026-1114)
+# =============================================================================
+# Qué hace este archivo
+#   Le dice a Prometheus QUÉ recolectar (targets), CADA CUÁNTO (intervalos) y
+#   QUÉ REGLAS evaluar sobre lo recolectado (reglas de registro y de alerta).
+#
+# Decisión de red (README, sección 4.1)
+#   Prometheus corre en un contenedor con `network_mode: host`. Por eso, dentro
+#   del contenedor, `localhost` ES la instancia EC2 y los targets usan las
+#   mismas direcciones que el Manual 1 del caso (localhost:8081 ... 8086).
+#   Ventaja: no hay que unir Prometheus a la red Docker del caso ni conocer IP
+#   internas de contenedores, y el stack de monitoreo queda en un proyecto de
+#   Compose aparte: si se baja el entorno observado, el observador sigue vivo.
+#
+# Retención (rotación de datos)
+#   No se define aquí: va en los flags de arranque del contenedor, en
+#   docker-compose.yml (--storage.tsdb.retention.time / .size).
+# =============================================================================
+
+global:
+  # Cada 15 s se leen todas las métricas. Es el equilibrio elegido entre
+  # rapidez de detección (una falla se ve en el siguiente ciclo) y volumen de
+  # muestras guardadas en disco. Con 15 s y `for: 1m` en las alertas, una falla
+  # sostenida se notifica en ~1,5 a 2,5 minutos.
+  scrape_interval: 15s
+
+  # Si un target no responde en 10 s, ese ciclo se marca como fallido (up = 0).
+  # Debe ser menor que scrape_interval.
+  scrape_timeout: 10s
+
+  # Cada 15 s se recalculan las reglas de registro y de alerta.
+  evaluation_interval: 15s
+
+  # Etiquetas que se agregan a TODAS las series. Sirven para distinguir este
+  # Prometheus de otros si en el futuro se federan o se envían a un servicio
+  # administrado (Amazon Managed Service for Prometheus).
+  external_labels:
+    empresa: andysmotors
+    entorno: laboratorio
+
+# Archivos de reglas, montados en el contenedor en /etc/prometheus/reglas.
+#   andys-registro.yml : reglas de REGISTRO (precalculan SLI y pérdidas en CLP)
+#   andys-alertas.yml  : reglas de ALERTA (umbrales derivados de los SLO/SLA)
+rule_files:
+  - /etc/prometheus/reglas/*.yml
+
+scrape_configs:
+
+  # ---------------------------------------------------------------------------
+  # 1. El propio Prometheus. Permite saber si el monitoreo está sano
+  #    (quién vigila al vigilante) y cuántas series está guardando (costo).
+  # ---------------------------------------------------------------------------
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+        labels:
+          capa: observabilidad
+
+  # ---------------------------------------------------------------------------
+  # 2. node_exporter: métricas del SISTEMA OPERATIVO de la instancia EC2
+  #    (CPU, memoria, disco, red). Es lo único que CloudWatch ya veía el día
+  #    del incidente; aquí se mantiene para contrastar "infra en verde" con
+  #    "negocio en rojo".
+  # ---------------------------------------------------------------------------
+  - job_name: node
+    static_configs:
+      - targets: ["localhost:9100"]
+        labels:
+          capa: infraestructura
+          instancia: andys-motors-ec2   # nombre legible en vez de localhost:9100
+
+  # ---------------------------------------------------------------------------
+  # 3. Las seis plataformas de Andys Motors. Un solo job con seis targets.
+  #    Cada aplicación ya agrega la etiqueta `servicio` (web, stock, agenda,
+  #    crm, pagos, gateway) a todas sus métricas, así que no hace falta un job
+  #    por plataforma: con `sum by (servicio)` se separan en PromQL.
+  #
+  #    La etiqueta `plataforma` (nombre de negocio) y `criticidad` se agregan
+  #    aquí porque la aplicación no las conoce. `criticidad` permite ordenar
+  #    el dashboard y priorizar alertas: agenda, crm y pagos generan ingresos.
+  # ---------------------------------------------------------------------------
+  - job_name: andys-plataformas
+    metrics_path: /metrics          # ruta por defecto, se deja explícita
+    static_configs:
+      - targets: ["localhost:8081"]
+        labels: { plataforma: "Sitio web",          criticidad: "alta" }
+      - targets: ["localhost:8082"]
+        labels: { plataforma: "Stock",              criticidad: "media" }
+      - targets: ["localhost:8083"]
+        labels: { plataforma: "Agenda",             criticidad: "critica" }
+      - targets: ["localhost:8084"]
+        labels: { plataforma: "CRM",                criticidad: "critica" }
+      - targets: ["localhost:8085"]
+        labels: { plataforma: "Pagos",              criticidad: "critica" }
+      - targets: ["localhost:8086"]
+        labels: { plataforma: "Proveedor de pagos", criticidad: "externa" }
+
+    # Se descartan al momento de la ingesta las series que ningún dashboard ni
+    # alerta usa. Es una decisión FinOps: menos series = menos memoria y disco
+    # en Prometheus (y menos costo si algún día se migra a un servicio
+    # administrado que cobra por muestra ingerida).
+    #   - nodejs_gc_*  : detalle del recolector de basura de Node
+    #   - nodejs_heap_space_* : memoria por cada espacio interno del heap
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: "nodejs_gc_.*|nodejs_heap_space_.*"
+        action: drop
+
+  # ---------------------------------------------------------------------------
+  # 4. HAProxy (balanceador). Su exportador nativo publica el estado de cada
+  #    backend y los códigos HTTP vistos desde el borde. El día del incidente
+  #    "todos los backends en verde": se recolecta para demostrar que esa
+  #    señal NO basta, y para detectar caídas reales de un backend.
+  # ---------------------------------------------------------------------------
+  - job_name: haproxy
+    static_configs:
+      - targets: ["localhost:8404"]
+        labels:
+          capa: borde
+    # El exportador de HAProxy publica cientos de series por servidor. Solo se
+    # conservan las que se usan: estado del backend y respuestas por código.
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: "haproxy_(backend_status|backend_http_responses_total|backend_active_servers|frontend_http_requests_total|process_.*)"
+        action: keep
