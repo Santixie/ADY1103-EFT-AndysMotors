@@ -439,7 +439,8 @@ un control, y cada umbral está pensado para no quedar en ALARM permanente cuand
 
 Cada alarma notifica al pasar a `ALARM` y al volver a `OK`: el par de correos deja constancia de cuánto
 duró la falla. Ejemplo real de la simulación: la alarma de CRM pasó a `ALARM` a las 21:54:24 y volvió a `OK` a
-las 22:19:24, con un correo en cada cambio ([captura](evidencias/capturas/T6b-crm-historial-alarm-y-ok.png)). La justificación de cada umbral está en
+las 22:19:24, con un correo en cada cambio ([captura](evidencias/capturas/T6b-crm-historial-alarm-y-ok.png)); la de pagos, a
+`ALARM` a las 21:59:43 y a `OK` a las 22:19:43 ([captura](evidencias/capturas/T6c-pagos-historial-alarm-y-ok.png)). La justificación de cada umbral está en
 [`cloudwatch/README.md`](cloudwatch/README.md#4-alarmas-y-notificación-sns).
 
 #### Trazabilidad de la métrica personalizada, paso a paso (falla `agenda_silenciosa`)
@@ -580,6 +581,12 @@ pérdida pequeña y constante: es real, porque un pago con error también es una
 
 ![Dashboard de Costos y Pérdidas reaccionando al incidente](evidencias/gif/03-costos-perdidas.gif)
 
+*Grabado durante la simulación oficial. El panel "Tiempo de falla que paga un año de observabilidad" aparece en
+"0,0 min" porque se grabó antes de corregir su unidad: con pérdidas de millones por minuto, el valor real es de
+segundos, y el JSON del repositorio ya lo muestra en segundos. Las cifras de pérdida están infladas por el volumen
+del generador (27-40 agendamientos por minuto frente a ~2 de la feria real); la proyección financiera de la
+sección 4.7 usa las cifras del post-mortem.*
+
 #### Dashboard unificado en CloudWatch (AC-4)
 
 `AndysMotors-INC-2026-1114-Unificado` ([código fuente](cloudwatch/dashboard-unificado.json)): estado de
@@ -601,10 +608,22 @@ con `AccionCorrectiva`**, que une cada recurso con la acción del post-mortem qu
 aplicó a la instancia, su volumen, el grupo de seguridad, el log group, el tópico SNS, las cinco
 alarmas y el dashboard. Detalle y valores en [`finops/etiquetas.md`](finops/etiquetas.md).
 
-| Etiquetas de la EC2 | Etiquetas del log group | Verificación por CloudShell |
-|---|---|---|
-| ![](evidencias/capturas/13-tags-ec2.png) | ![](evidencias/capturas/14-tags-log-group.png) | ![](evidencias/capturas/15-tags-verificacion.png) |
+| Etiquetas de la EC2 | Etiquetas del log group | Verificación por CloudShell | Etiquetas del tópico SNS |
+|---|---|---|---|
+| ![](evidencias/capturas/13-tags-ec2.png) | ![](evidencias/capturas/14-tags-log-group.png) | ![](evidencias/capturas/15-tags-verificacion.png) | ![](evidencias/capturas/10b-sns-etiquetas.png) |
 
+
+#### Control del costo: alarma, Cost Explorer y presupuesto
+
+| Herramienta | En el laboratorio | En producción |
+|---|---|---|
+| Alarma de costo (`AndysMotors-FinOps-IngestaLogs`) | **Implementada**: vigila el único costo variable del diseño, la ingesta de logs (> 44 MB/h durante 2 h) | Igual, con el umbral recalibrado junto a la proyección |
+| Cost Explorer | No está disponible en el Learner Lab; la proyección se contrastó con AWS Pricing Calculator (más abajo) | Activar `Proyecto`, `CentroDeCostos` y `AccionCorrectiva` como **etiquetas de asignación de costos** para ver el gasto real agrupado por proyecto y por acción del post-mortem |
+| AWS Budgets | No se creó en el laboratorio | Presupuesto mensual de **USD 45** filtrado por `Proyecto=AndysMotorsObservabilidad`, con aviso por correo al 80 % del gasto real y al 100 % del pronosticado, al mismo tópico SNS de soporte |
+
+La alarma detecta un desvío **en horas** (un log de depuración olvidado); el presupuesto, **en el mes**
+(cualquier recurso nuevo que nadie etiquetó como gasto de observabilidad). Juntos cubren el costo
+variable y el total.
 
 #### Optimizaciones de costo aplicadas
 

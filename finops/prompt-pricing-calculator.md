@@ -1,7 +1,7 @@
 # Prompt usado para crear la estimación en AWS Pricing Calculator
 
-Prompt redactado con Claude y entregado textual a un agente de IA de navegador, que llenó la
-calculadora pública (sin iniciar sesión). Resultado: estimación
+Configuración de la estimación, redactada con Claude a partir de la tabla de costos del informe.
+Resultado: estimación
 [AndysMotors EFT - Observabilidad INC-2026-1114](https://calculator.aws/#/estimate?id=4a029fc952243a94de2aeb7556ba0a5f5fc0cc1e),
 USD 40,39/mes. La conciliación con la cifra del informe (USD 43,55) está en el README, sección 4.7.
 
