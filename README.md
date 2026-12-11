@@ -851,8 +851,8 @@ la carpeta [`evidencias/gif/`](evidencias/gif/).
 Reproducción resumida (sobre el entorno del caso levantado con el Manual 1 del docente):
 
 ```bash
-git clone https://github.com/Santixie/ADY1103-Examen-AndysMotors.git
-cd ADY1103-Examen-AndysMotors/observabilidad
+git clone https://github.com/Santixie/ADY1103-EFT-AndysMotors.git
+cd ADY1103-EFT-AndysMotors/observabilidad
 cp .env.example .env && nano .env          # contraseña de Grafana
 docker compose up -d                       # Prometheus :9090 · Grafana :3000
 ```
