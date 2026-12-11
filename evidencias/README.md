@@ -30,6 +30,8 @@
 | `capturas/12b-prometheus-alertas-detalle.png` | Alerts a las 21:59, pagos en PENDING | 4.5 |
 | `capturas/12c-prometheus-regla-agenda.png` | Detalle de la regla `AgendaNoPersisteAgendamientos` | 4.5 |
 | `capturas/13-tags-ec2.png` | Etiquetas de la instancia | 4.7 |
+| `capturas/13b-tags-volumen.png` | Etiquetas del volumen EBS de la instancia | 4.7 |
+| `capturas/13c-tags-security-group.png` | Etiquetas del grupo de seguridad `andys-motors-eft-sg` | 4.7 |
 | `capturas/14-tags-log-group.png` | Etiquetas del log group (CLI) | 4.7 |
 | `capturas/15-tags-verificacion.png` | Salida de `finops/etiquetar-recursos.sh` (5 alarmas, dashboard, log group) | 4.7 |
 | `capturas/16-pricing-calculator.png` | Estimación en AWS Pricing Calculator | 4.7 |

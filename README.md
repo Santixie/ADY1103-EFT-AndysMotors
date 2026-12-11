@@ -347,7 +347,7 @@ total como `agenda_silenciosa` lo consume a 1,75 por minuto:
 | Tiempo hasta detectar | Presupuesto mensual consumido |
 |---|---|
 | 3 h 08 min (post-mortem) | **104 %**: el presupuesto completo, como ocurrió el 14-nov |
-| ~1,5 min (esta solución: 15 s + 5 min de ventana + `for: 1m`, medido en la sección 4.8) | **~0,8 %** |
+| ~1,5 min (esta solución: recolección cada 15 s, regla sobre una ventana de 5 min y `for: 1m`; medido en la sección 4.8) | **~0,8 %** |
 | ~3 min (si la recolección fuera cada 60 s) | ~1,7 % |
 
 Recolectar cada 15 s en vez de cada 60 s no cuesta nada adicional en Prometheus (es local) y reduce a
@@ -611,6 +611,8 @@ alarmas y el dashboard. Detalle y valores en [`finops/etiquetas.md`](finops/etiq
 | Etiquetas de la EC2 | Etiquetas del log group | Verificación por CloudShell | Etiquetas del tópico SNS |
 |---|---|---|---|
 | ![](evidencias/capturas/13-tags-ec2.png) | ![](evidencias/capturas/14-tags-log-group.png) | ![](evidencias/capturas/15-tags-verificacion.png) | ![](evidencias/capturas/10b-sns-etiquetas.png) |
+| **Etiquetas del volumen EBS** | **Etiquetas del grupo de seguridad** | | |
+| ![](evidencias/capturas/13b-tags-volumen.png) | ![](evidencias/capturas/13c-tags-security-group.png) | | |
 
 
 #### Control del costo: alarma, Cost Explorer y presupuesto

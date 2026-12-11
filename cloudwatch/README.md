@@ -208,6 +208,7 @@ cuenta, 12 dígitos) e `INSTANCE_ID` (ID de la instancia).
 | 2 | Negocio: % de agendamientos no guardados (con la línea del SLA), oportunidades sin cliente y % de pagos rechazados, con la línea del umbral de cada alarma |
 | 3 | Métricas técnicas: peticiones lentas, errores de dependencias, y CPU/memoria de la EC2 (para mostrar que la infraestructura "en verde" no veía el incidente) |
 | 4 | Logs Insights: fallas por tipo en el tiempo, descartes por sucursal, latencia por plataforma, pagos por código, y costo de ingesta del log group calculado con Metric Math (`IncomingBytes` / 1 GiB × USD 0,50) |
+| 5 | Logs Insights: tabla de los últimos eventos de advertencia y error, con su `request_id` para seguir una petición entre plataformas |
 | 5 | Tabla con los últimos eventos de error, con su `request_id` |
 
 **FinOps del dashboard:** los widgets de Logs Insights cobran por GB escaneado en cada refresco
